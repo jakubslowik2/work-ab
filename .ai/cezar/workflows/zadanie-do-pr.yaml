@@ -1,0 +1,346 @@
+# Natywna wersja repos/rezerwo-app/.claude/workflows/zadanie-do-pr.js (specyfikacja: commit e7a9280).
+#
+# Zadanie: "REZ-206" (tryb podstawowy) albo "REZ-206 pelny" (przeglądarka i mutacje według reguł).
+#
+# Uruchamiaj BEZ worktree (w repo, na gałęzi w3). W worktree Cezar sam commituje zmiany przed
+# każdym węzłem check, czyli przed zgodą człowieka. Węzeł preflight zatrzymuje taki przebieg.
+# Na Windows uruchom Cezara z Git Bash: z PowerShella `bash` może oznaczać WSL.
+version: 2
+name: zadanie-do-pr
+description: "Ticket REZ-201..REZ-211 [pelny]: plan, implementacja, testy z maks. 3 poprawkami, dowody, zgoda, lokalny commit i opis PR-a. Bez push, PR i merge. Uruchamiaj bez worktree, na gałęzi w3."
+
+nodes:
+  - id: start
+    type: start
+
+  # Warunki początkowe. Przy sukcesie wypisuje wyłącznie SHA startowe.
+  - id: preflight
+    type: check
+    name: Preflight
+    command: |
+      set -eu
+      stop() { echo "STOP: $1"; exit 1; }
+      if grep -qi microsoft /proc/version 2>/dev/null; then stop "bash to WSL. Uruchom Cezara z Git Bash."; fi
+      [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] || stop "Wyłącz worktree dla tego zadania: w worktree Cezar commituje przed zgodą."
+      if grep -Eq '"landing"[[:space:]]*:[[:space:]]*"auto"' .ai/cezar/config.json 2>/dev/null; then stop "Wyłącz landing: auto w .ai/cezar/config.json, bo wypycha zmiany."; fi
+      [ "$(git branch --show-current)" = "w3" ] || stop "Przejdź na gałąź w3."
+      [ -z "$(git status --porcelain -- repos)" ] || stop "W repos/ są niezapisane zmiany. Sprawdź git status."
+      dotnet --list-sdks 2>/dev/null | grep -q '^10\.' || stop "Brak .NET SDK 10."
+      [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge 22 ] || stop "Brak Node.js 22 lub nowszego."
+      [ -d repos/rezerwo-app/web/node_modules ] || stop "Brak zależności web. Uruchom setup."
+      git rev-parse HEAD
+
+  - id: plan
+    type: agent
+    name: Plan
+    allowedTools: [Read, Grep, Glob, Bash]
+    bashAllowlist: [cd, ls, git status, git diff, git log, git show, git rev-parse, git branch --show-current]
+    verdicts:
+      - basic
+      - full
+      - full-browser
+      - full-stryker-js
+      - full-stryker-dotnet
+      - full-browser-stryker-js
+      - full-browser-stryker-dotnet
+      - stop
+    prompt: |
+      Zadanie: {{task}}
+
+      Pracuj z repos/rezerwo-app na gałęzi w3. Nic nie zapisuj. Nie przełączaj gałęzi, nie twórz commitów, nie używaj git push ani gh. Nie zadawaj pytań.
+
+      1. Wejście to ID ticketu i opcjonalnie słowo „pelny”. ID, po zamianie na wielkie litery, musi pasować do ^REZ-(20[1-9]|21[01])$. Przy innym lub dodatkowym tekście wybierz werdykt stop i podaj użycie: REZ-201..REZ-211 [pelny].
+      2. Przeczytaj tickets/<ID>.md, AGENTS.md oraz api/AGENTS.md lub web/AGENTS.md, zależnie od zakresu, i obejrzyj kod. Jeśli ticketu nie ma albo zadanie jest już ukończone, wybierz stop i opisz, co to potwierdza.
+      3. Przygotuj plan: pliki do zmiany, zachowanie, testy do dodania lub zmiany i przypadki do sprawdzenia.
+      4. Wybierz ścieżkę:
+         - Bez słowa „pelny”: zawsze basic.
+         - „pelny” i REZ-210: zawsze full-browser, nigdy Stryker.
+         - „pelny” i inny ticket: podejmij osobno dwie decyzje i wybierz werdykt, który je łączy (full, gdy obie są negatywne).
+           a) browser: tylko jeśli przeglądarka może wykazać zmianę opisaną w zadaniu. Wskaż wtedy rolę, dane testowe i scenariusz przed i po. Brak danych lub narzędzi nie oznacza rezygnacji z browser.
+           b) stryker-js lub stryker-dotnet: tylko jeśli plan zmienia plik wskazany w tasks/stryker-js.md lub tasks/stryker-dotnet.md albo test bezpośrednio sprawdzający jego zmieniane zachowanie. Jeśli pasują oba cele, wybierz dotnet. Brak narzędzia nie oznacza rezygnacji. Bez związanego celu nie wybieraj Strykera.
+
+      Ostatnia wiadomość trafia do kolejnych etapów. Zmieść w niej cały plan, scenariusz i ID ticketu w maksymalnie 3500 znakach.
+
+  # ---- dowody „przed” muszą powstać, zanim agent zmieni kod ----
+  - id: if-browser-before
+    type: if
+    name: Przeglądarka przed?
+    condition: { kind: output, ref: plan.verdict, op: contains, value: browser }
+
+  - id: browser-before
+    type: agent
+    name: Przeglądarka przed
+    allowedTools: [Read, Write, Grep, Glob, Bash]
+    prompt: |
+      Zapisz dowód PRZED zmianą dla zadania: {{task}}
+
+      Pracuj z repos/rezerwo-app na gałęzi w3. Nie zmieniaj kodu ani testów. Nie przełączaj gałęzi, nie twórz commitów, nie używaj git push ani gh. Nie zadawaj pytań.
+      Przeczytaj tickets/<ID>.md i tasks/agent-browser.md. Użyj tylko widoków, API i danych testowych potrzebnych w tym zadaniu.
+      Domyślne porty: API 5078, pracownik 3000 (ID 1), office manager 3001 (ID 7). Jeśli uczestnik podał inny port, użyj go. Dobierz rolę oraz tryb API lub bez API według zadania.
+      Użyj gotowych serwerów uczestnika, jeśli odpowiadają sprawdzanej wersji. Uruchom tylko brakujące, z istniejących zależności, i zakończ wyłącznie własne procesy. Nie instaluj zależności. Nie zatrzymuj cudzych procesów ani nie korzystaj z innej aplikacji zajmującej port.
+      Jeśli scenariusz zmienia dane, użyj odrębnej bazy testowej i takich samych danych wyjściowych przed i po.
+      Użyj osobnej nazwanej sesji agent-browser bez okna i zamknij ją na końcu.
+      - REZ-210: otwórz obie aplikacje. Dla każdej wykonaj get title i zapisz rzeczywisty tytuł w pliku tekstowym. Nie rób zrzutów, bo nie pokazują tytułu karty.
+      - Inne tickety: wykonaj scenariusz z planu. Zapisz snapshot i, jeśli pokazuje wynik, niepusty zrzut z selektorem body.
+      Pliki dowodu zapisuj tylko w ignorowanym .agent-browser-shots/<ID>/przed/.
+
+      Zwróć fakty w maksymalnie 3500 znakach: rolę, kroki, oczekiwanie, obserwację i lokalne ścieżki. Jeśli nie możesz wykonać kroku, zacznij od „Nie sprawdzono:” i podaj konkretną przyczynę. Nie wymyślaj wyniku.
+
+      Plan:
+      {{nodes.plan.summary}}
+
+  - id: if-mutation-before
+    type: if
+    name: Mutacje przed?
+    condition: { kind: output, ref: plan.verdict, op: contains, value: stryker }
+
+  - id: mutation-before
+    type: agent
+    name: Stryker przed
+    allowedTools: [Read, Grep, Glob, Bash]
+    bashAllowlist: [cd, ls, npm, npm.cmd, dotnet, git status, git diff]
+    prompt: |
+      Wykonaj pomiar mutacji PRZED zmianą dla zadania: {{task}}
+      Ścieżka z planu: {{nodes.plan.verdict}}. Końcówka js oznacza tasks/stryker-js.md, a dotnet oznacza tasks/stryker-dotnet.md.
+
+      Pracuj z repos/rezerwo-app na gałęzi w3. Nie zmieniaj kodu ani testów. Nie przełączaj gałęzi, nie twórz commitów, nie używaj git push ani gh. Nie zadawaj pytań.
+      Wykonaj tylko pomiar opisany w tym pliku, na jednym wskazanym tam pliku. Nie wykonuj pozostałych zadań z laboratorium. Nie zastępuj nieudanego pomiaru pomiarem innego pliku i nie przepisuj pomiaru referencyjnego.
+
+      Zwróć faktyczne wyniki w maksymalnie 3500 znakach: dokładne polecenie, plik, zabite, przeżyły, bez pokrycia. Ocalały mutant może być równoważny; nie uznawaj go za lukę bez różnicy w zachowaniu. Jeśli nie uruchomiono pomiaru, zacznij od „Nie zmierzono:” i podaj konkretną przyczynę.
+
+  # ---- implementacja i testy ----
+  - id: implementation
+    type: agent
+    name: Implementation
+    allowedTools: [Read, Edit, Write, Grep, Glob, Bash]
+    bashAllowlist: [cd, ls, mkdir, rm, npm, npm.cmd, npx, npx.cmd, dotnet, ./check.sh, git status, git diff, git log, git show, git rev-parse, git branch --show-current]
+    verdicts: [implemented, blocked]
+    prompt: |
+      Zaimplementuj zadanie: {{task}}
+
+      Pracuj z repos/rezerwo-app na gałęzi w3. Nie przełączaj gałęzi, nie twórz commitów, nie używaj git push ani gh. Nie twórz ani nie zmieniaj PR-a. Nie zadawaj pytań.
+      Trzymaj się tickets/<ID>.md i kontraktu, jeśli ticket go podaje. Przeczytaj AGENTS.md dla zmienianego zakresu. Dodaj lub zaktualizuj testy zachowania, jeśli wymaga tego zmiana. Bez zmian poza zadaniem.
+      Ograniczenie do planowania nie obowiązuje w tym kroku. Na końcu sprawdź zmianę w git diff.
+
+      Wybierz implemented tylko po rzeczywistej implementacji. Jeśli nie możesz zapisać zmiany, wybierz blocked i podaj przyczynę.
+
+      Plan:
+      {{nodes.plan.summary}}
+
+  # retryOn: kody 1 i 2 to błędy budowania, testów, lintu i typów. Inne (np. 126, 127, -1) oznaczają
+  # problem środowiska i kończą przebieg bez poprawki.
+  - id: test
+    type: check
+    name: Test
+    command: cd repos/rezerwo-app && ./check.sh all
+    retryOn: [1, 2]
+
+  - id: fix-loop
+    type: loop
+    name: Poprawki (maks. 3)
+    max: 3
+
+  - id: fix
+    type: agent
+    name: Fix
+    session: { continue: implementation }
+    allowedTools: [Read, Edit, Write, Grep, Glob, Bash]
+    bashAllowlist: [cd, ls, mkdir, rm, npm, npm.cmd, npx, npx.cmd, dotnet, ./check.sh, git status, git diff, git log, git show, git rev-parse, git branch --show-current]
+    verdicts: [fixed, blocked]
+    prompt: |
+      Sprawdzenia dla {{task}} nie przeszły. Poprawka {{nodes.fix-loop.iteration}} z {{nodes.fix-loop.max}}.
+      Polecenie: cd repos/rezerwo-app && ./check.sh all
+      Kod wyjścia: {{nodes.test.exitCode}}
+
+      Rzeczywiste wyjście polecenia:
+      {{nodes.test.output}}
+
+      Popraw przyczynę niepowodzenia. Nie osłabiaj ani nie usuwaj testów. Bez zmian poza zadaniem. Jeśli wyjście kończy się „(output truncated)”, uruchom nieudaną część sprawdzenia ponownie, żeby zobaczyć błąd.
+      Nie przełączaj gałęzi, nie twórz commitów, nie używaj git push ani gh. Nie zadawaj pytań.
+
+      Wybierz fixed po zapisaniu poprawki. Wybierz blocked, jeśli przyczyną jest środowisko lub brak zależności albo nie możesz zapisać zmiany. Podaj przyczynę.
+
+  # ---- dowody „po” ----
+  - id: if-browser-after
+    type: if
+    name: Przeglądarka po?
+    condition: { kind: output, ref: plan.verdict, op: contains, value: browser }
+
+  - id: browser-after
+    type: agent
+    name: Przeglądarka po
+    allowedTools: [Read, Write, Grep, Glob, Bash]
+    prompt: |
+      Zapisz dowód PO zmianie dla zadania: {{task}}
+
+      Pracuj z repos/rezerwo-app na gałęzi w3. Nie zmieniaj kodu ani testów. Nie przełączaj gałęzi, nie twórz commitów, nie używaj git push ani gh. Nie zadawaj pytań.
+      Przeczytaj tickets/<ID>.md i tasks/agent-browser.md. Użyj tylko widoków, API i danych testowych potrzebnych w tym zadaniu.
+      Domyślne porty: API 5078, pracownik 3000 (ID 1), office manager 3001 (ID 7). Jeśli uczestnik podał inny port, użyj go. Dobierz rolę oraz tryb API lub bez API według zadania.
+      Użyj gotowych serwerów uczestnika, jeśli odpowiadają sprawdzanej wersji, czyli kodowi po zmianie. Uruchom tylko brakujące, z istniejących zależności, i zakończ wyłącznie własne procesy. Nie instaluj zależności. Nie zatrzymuj cudzych procesów ani nie korzystaj z innej aplikacji zajmującej port.
+      Jeśli scenariusz zmienia dane, użyj odrębnej bazy testowej i takich samych danych wyjściowych jak przed zmianą.
+      Użyj osobnej nazwanej sesji agent-browser bez okna i zamknij ją na końcu.
+      - REZ-210: otwórz obie aplikacje. Dla każdej wykonaj get title i zapisz rzeczywisty tytuł w pliku tekstowym. Nie rób zrzutów, bo nie pokazują tytułu karty.
+      - Inne tickety: wykonaj ten sam scenariusz co przed zmianą. Zapisz snapshot i, jeśli pokazuje wynik, niepusty zrzut z selektorem body.
+      Pliki dowodu zapisuj tylko w ignorowanym .agent-browser-shots/<ID>/po/.
+
+      Zwróć fakty w maksymalnie 3500 znakach: rolę, kroki, oczekiwanie, obserwację i lokalne ścieżki. Jeśli nie możesz wykonać kroku, zacznij od „Nie sprawdzono:” i podaj konkretną przyczynę. Nie wymyślaj wyniku.
+
+      Plan:
+      {{nodes.plan.summary}}
+
+      Dowód przed zmianą:
+      {{nodes.browser-before.summary}}
+
+  - id: if-mutation-after
+    type: if
+    name: Mutacje po?
+    condition: { kind: output, ref: plan.verdict, op: contains, value: stryker }
+
+  - id: mutation-after
+    type: agent
+    name: Stryker po
+    allowedTools: [Read, Grep, Glob, Bash]
+    bashAllowlist: [cd, ls, npm, npm.cmd, dotnet, git status, git diff]
+    prompt: |
+      Wykonaj pomiar mutacji PO zmianie dla zadania: {{task}}
+      Ścieżka z planu: {{nodes.plan.verdict}}. Końcówka js oznacza tasks/stryker-js.md, a dotnet oznacza tasks/stryker-dotnet.md.
+
+      Pracuj z repos/rezerwo-app na gałęzi w3. Nie zmieniaj kodu ani testów. Nie przełączaj gałęzi, nie twórz commitów, nie używaj git push ani gh. Nie zadawaj pytań.
+      Najpierw sprawdź git status i git diff {{nodes.preflight.output}}. Jeśli zadanie nie zmienia wskazanego pliku ani testu jego zachowania, pomiń pomiar i zacznij odpowiedź od „Nie zmierzono: zmiana nie dotyczy celu”.
+      Uruchom dokładnie to samo polecenie co przed zmianą, na tym samym pliku. Nie wykonuj pozostałych zadań z laboratorium. Nie zastępuj nieudanego pomiaru pomiarem innego pliku i nie przepisuj pomiaru referencyjnego.
+
+      Zwróć faktyczne wyniki w maksymalnie 3500 znakach: polecenie, plik, zabite, przeżyły, bez pokrycia i co z tego wynika dla zmiany. Ocalały mutant może być równoważny; nie uznawaj go za lukę bez różnicy w zachowaniu. Jeśli nie uruchomiono pomiaru, zacznij od „Nie zmierzono:” i podaj konkretną przyczynę.
+
+      Pomiar przed zmianą:
+      {{nodes.mutation-before.summary}}
+
+  - id: evidence
+    type: agent
+    name: Evidence
+    allowedTools: [Read, Grep, Glob, Bash]
+    bashAllowlist: [cd, ls, git status, git diff, git log, git rev-parse, git branch --show-current]
+    prompt: |
+      Zbierz wyniki weryfikacji dla zadania: {{task}}
+
+      Niczego nie zmieniaj i nie uruchamiaj testów ponownie. Nie twórz commitów, nie używaj git push ani gh. Nie zadawaj pytań.
+      Sprawdź git status i git diff {{nodes.preflight.output}}. Napisz po polsku raport dla osoby zatwierdzającej commit, maksymalnie 3500 znaków:
+      - zmienione i nowe pliki oraz co się zmieniło,
+      - polecenie testów, kod wyjścia, liczby testów widoczne w wyjściu i liczba poprawek (puste = 0),
+      - przeglądarka: porównaj fakty przed i po, podaj kroki i lokalne ścieżki,
+      - Stryker: porównaj tylko dwa pomiary tego samego pliku; jeśli końcowy diff nie dotyczy celu, pomiń oba,
+      - czego nie sprawdzono i dlaczego.
+      Ścieżka basic: napisz wprost, że tryb podstawowy nie sprawdzał przeglądarki ani mutacji. Na innych ścieżkach pomiń dowody, które nie dotyczą zadania. Jeśli ścieżka wymagała dowodu, a jego wynik jest pusty, napisz, że etap nie zwrócił wyniku. Nie wymyślaj wyników.
+
+      Ścieżka: {{nodes.plan.verdict}}
+      Poprawki: {{nodes.fix-loop.iteration}}
+      Kod wyjścia testów: {{nodes.test.exitCode}}
+
+      Przeglądarka przed:
+      {{nodes.browser-before.summary}}
+
+      Przeglądarka po:
+      {{nodes.browser-after.summary}}
+
+      Stryker przed:
+      {{nodes.mutation-before.summary}}
+
+      Stryker po:
+      {{nodes.mutation-after.summary}}
+
+      Wyjście testów:
+      {{nodes.test.output}}
+
+  # ---- zgoda człowieka i commit ----
+  - id: approval
+    type: gate.human
+    name: Human approval
+    message: |
+      {{task}}: testy przeszły. Przejrzyj diff i dowody.
+
+      {{nodes.evidence.summary}}
+
+      Zatwierdzasz jeden lokalny commit i zapis opisu PR-a? Nic nie zostanie wypchnięte. Reject zostawia zmiany bez commita.
+
+  - id: commit
+    type: agent
+    name: Commit i opis PR-a
+    allowedTools: [Read, Write, Grep, Glob, Bash]
+    bashAllowlist: [cd, ls, git status, git diff, git log, git show, git rev-parse, git branch --show-current, git add, git commit]
+    verdicts: [committed, aborted]
+    prompt: |
+      Człowiek zatwierdził commit dla zadania: {{task}}
+
+      Pracuj z repos/rezerwo-app. Nie przełączaj gałęzi, nie używaj git push ani gh. Nie twórz i nie zmieniaj PR-a, nie scalaj zmian. Nie zmieniaj kodu. Nie zadawaj pytań.
+      1. Sprawdź git branch --show-current i git rev-parse HEAD. Jeśli gałąź to nie w3 albo HEAD to nie {{nodes.preflight.output}}, nie commituj i wybierz aborted.
+      2. Dodaj do indeksu, po nazwie, wyłącznie pliki bieżącego zadania. Nie używaj git add -A ani git add . Nie dodawaj zrzutów, plików .env, baz danych, .ai/, .idea/ ani opisu PR-a. Sprawdź git diff --cached --stat.
+      3. Zrób jeden lokalny commit z ID ticketu w wiadomości, w stylu ostatnich commitów.
+      4. Po udanym commicie zapisz w repos/rezerwo-app/pr-opis-<ID>.md tylko sekcję „## <ID>” do dopisania do wspólnego opisu PR-a. Nie zmieniaj wcześniejszych opisów innych ticketów. Napisz po polsku: co się zmieniło, wynik testów i co sprawdzono w działaniu. Podaj faktyczne SHA przed i po. Zachowaj konkretne przyczyny niewykonanych sprawdzeń. Zrzuty dołączy uczestnik. W trybie podstawowym napisz wprost, że nie sprawdzano przeglądarki ani mutacji.
+
+      Wybierz committed tylko po udanym commicie i zapisaniu opisu. Podaj SHA i ścieżkę opisu. Publikacja należy do uczestnika.
+
+      Raport z dowodami:
+      {{nodes.evidence.summary}}
+
+  - id: done
+    type: end
+    name: Commit i opis gotowe
+    status: success
+
+  - id: stopped
+    type: end
+    name: Zatrzymano
+    status: failed
+
+edges:
+  - { from: start.next, to: preflight }
+  - { from: preflight.pass, to: plan }
+  - { from: preflight.fail, to: stopped }
+
+  - { from: plan.basic, to: implementation }
+  - { from: plan.full, to: implementation }
+  - { from: plan.full-browser, to: if-browser-before }
+  - { from: plan.full-stryker-js, to: if-browser-before }
+  - { from: plan.full-stryker-dotnet, to: if-browser-before }
+  - { from: plan.full-browser-stryker-js, to: if-browser-before }
+  - { from: plan.full-browser-stryker-dotnet, to: if-browser-before }
+  - { from: plan.stop, to: stopped }
+  - { from: plan.failed, to: stopped }
+
+  # Nieudany dowód nie zatrzymuje przebiegu; trafia do raportu jako niesprawdzony.
+  - { from: if-browser-before.true, to: browser-before }
+  - { from: if-browser-before.false, to: if-mutation-before }
+  - { from: browser-before.done, to: if-mutation-before }
+  - { from: browser-before.failed, to: if-mutation-before }
+  - { from: if-mutation-before.true, to: mutation-before }
+  - { from: if-mutation-before.false, to: implementation }
+  - { from: mutation-before.done, to: implementation }
+  - { from: mutation-before.failed, to: implementation }
+
+  - { from: implementation.implemented, to: test }
+  - { from: implementation.blocked, to: stopped }
+  - { from: implementation.failed, to: stopped }
+
+  - { from: test.pass, to: if-browser-after }
+  - { from: test.fail, to: fix-loop }
+  - { from: fix-loop.repeat, to: fix }
+  - { from: fix-loop.exhausted, to: stopped }
+  - { from: fix.fixed, to: test }
+  - { from: fix.blocked, to: stopped }
+  - { from: fix.failed, to: stopped }
+
+  - { from: if-browser-after.true, to: browser-after }
+  - { from: if-browser-after.false, to: if-mutation-after }
+  - { from: browser-after.done, to: if-mutation-after }
+  - { from: browser-after.failed, to: if-mutation-after }
+  - { from: if-mutation-after.true, to: mutation-after }
+  - { from: if-mutation-after.false, to: evidence }
+  - { from: mutation-after.done, to: evidence }
+  - { from: mutation-after.failed, to: evidence }
+
+  - { from: evidence.done, to: approval }
+  - { from: evidence.failed, to: stopped }
+  - { from: approval.approve, to: commit }
+  - { from: approval.reject, to: stopped }
+  - { from: commit.committed, to: done }
+  - { from: commit.aborted, to: stopped }
+  - { from: commit.failed, to: stopped }
