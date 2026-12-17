@@ -2,3 +2,5 @@ node_modules
 .next
 test-results
 next-env.d.ts
+/reports/
+/.stryker-tmp/

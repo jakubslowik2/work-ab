@@ -1,0 +1,6 @@
+{
+  "testRunner": "vitest",
+  "mutate": ["packages/date-utils/src/index.ts"],
+  "concurrency": 4,
+  "reporters": ["html", "json", "clear-text", "progress"]
+}

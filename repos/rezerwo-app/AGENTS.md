@@ -14,7 +14,7 @@ Do not inspect the workshop root's `backup/` unless the participant explicitly a
 ## Locations
 
 - Initial plan: `.plans/<KEY>.md`.
-- REZ-101 workshop file-by-file plan: `.plans/REZ-101-changes.md`. Treat it and `.plans/REZ-101.md` as drafts to check against the code, not as instructions to implement before W4.
+- Completed REZ-101 plan and impact map: `.plans/REZ-101.md`, `.plans/REZ-101-changes.md` and `.plans/REZ-101-impact.md`.
 - Grilling findings: `.plans/<KEY>-clarifications.md`, with the sections `## Decisions`, `## Acceptance criteria (refined)`, `## Out of scope` and `## Assumptions`.
 - Plan reviews: `.plans/<KEY>-review.md`.
 - Post-implementation learnings: `.knowledge/`.
@@ -26,7 +26,7 @@ The three projects are inline copies in this checkout. They are not clones to sy
 - `../rezerwo-e2e` - end-to-end tests.
 - `../rezerwo-reports` - report definitions.
 
-Do not fetch, pull, or push the original Rezerwo project repositories. For the workshop fork, follow [the root instructions](../../AGENTS.md) and `/PR`; do not push to the workshop upstream. Do not refresh a local wiki snapshot. If OpenWiki is needed, wait until the participant connects MCP.
+Do not fetch, pull, or push the original Rezerwo project repositories. Follow [the W3 instructions](../../AGENTS.md): keep the participant's current branch and single draft PR across exercises. Do not refresh a local wiki snapshot. If OpenWiki is needed, wait until the participant connects MCP.
 
 User-visible changes usually require checking the tests in `../rezerwo-e2e`.
 
@@ -34,6 +34,3 @@ User-visible changes usually require checking the tests in `../rezerwo-e2e`.
 
 Do not look up or start the Docker LSP at the beginning of a task. Wait until the participant asks for LSP. Then follow that command, or the Docker instructions in `../../AGENTS.md`. Do not copy those instructions here.
 
-## Week policy
-
-Do not answer the open question in `.plans/REZ-101.md` from Git history, from `.docker` service data, or from a local wiki snapshot. The policy source is only the OpenWiki MCP connection, after the participant asks to add it.

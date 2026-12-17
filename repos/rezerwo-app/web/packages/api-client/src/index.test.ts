@@ -11,13 +11,13 @@ describe("API response mapping", () => {
     vi.stubEnv("NEXT_PUBLIC_API_MODE", "api");
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:5078");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([
-      { id: 5, office_id: 1, name: "Pilica", capacity: 2, hourly_rate_minor: 2000, equipment: null, is_active: true },
+      { id: 5, office_id: 1, name: "Pilica", capacity: 2, hourly_rate_minor: 2000, equipment: null, is_active: true, weekly_booking_count: 7 },
     ]), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
 
     const { getRooms } = await import("./index");
     await expect(getRooms()).resolves.toEqual([
-      { id: "5", name: "Pilica", office: "Warszawa", capacity: 2, equipment: null, hourlyRateMinor: 2000 },
+      { id: "5", name: "Pilica", office: "Warszawa", capacity: 2, equipment: null, hourlyRateMinor: 2000, weeklyBookingCount: 7 },
     ]);
     expect(fetchMock).toHaveBeenCalledWith("http://localhost:5078/rooms", expect.objectContaining({
       headers: expect.objectContaining({ "X-User-Id": "1" }),

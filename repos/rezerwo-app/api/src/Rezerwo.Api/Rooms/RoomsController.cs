@@ -8,7 +8,7 @@ using Rezerwo.Finance.Weeks;
 namespace Rezerwo.Api.Rooms;
 
 [ApiController, Route("rooms")]
-public class RoomsController(Db db) : ControllerBase
+public class RoomsController(Db db, TimeProvider time) : ControllerBase
 {
     [HttpGet]
     public async Task<IEnumerable<Room>> List(
@@ -22,6 +22,7 @@ public class RoomsController(Db db) : ControllerBase
                 + "FROM rooms WHERE (@officeId IS NULL OR office_id=@officeId) AND is_active=1",
             new { officeId }
         );
+        var weeklyCounts = await WeeklyBookingCounts(c, officeId);
         return rows.Select(r => new
             {
                 r,
@@ -39,8 +40,43 @@ public class RoomsController(Db db) : ControllerBase
                 r.r.capacity,
                 r.r.hourly_rate_minor,
                 r.Equipment.Length > 0 ? r.Equipment : null,
-                r.r.is_active != 0
+                r.r.is_active != 0,
+                weeklyCounts.GetValueOrDefault(r.r.id)
             ));
+    }
+
+    private async Task<Dictionary<int, int>> WeeklyBookingCounts(
+        Microsoft.Data.Sqlite.SqliteConnection c,
+        int? officeId
+    )
+    {
+        var now = time.GetUtcNow();
+        var offices = await c.QueryAsync<(long id, string time_zone)>(
+            "SELECT id,time_zone FROM offices WHERE (@officeId IS NULL OR id=@officeId)",
+            new { officeId }
+        );
+        var counts = new Dictionary<int, int>();
+        foreach (var office in offices)
+        {
+            var zone = TimeZoneInfo.FindSystemTimeZoneById(office.time_zone);
+            var (start, end) = BookingWeek.Current(now, zone);
+            // Stored timestamps can use different ISO formats. The week bounds are whole seconds.
+            var rows = await c.QueryAsync<(long room_id, long count)>(
+                "SELECT b.room_id,COUNT(*) FROM bookings b JOIN rooms r ON r.id=b.room_id "
+                    + "WHERE r.office_id=@office AND b.status='confirmed' "
+                    + "AND unixepoch(b.starts_at_utc) >= @start AND unixepoch(b.starts_at_utc) < @end "
+                    + "GROUP BY b.room_id",
+                new
+                {
+                    office = office.id,
+                    start = new DateTimeOffset(start).ToUnixTimeSeconds(),
+                    end = new DateTimeOffset(end).ToUnixTimeSeconds(),
+                }
+            );
+            foreach (var row in rows)
+                counts[(int)row.room_id] = (int)row.count;
+        }
+        return counts;
     }
 
     [HttpGet("{id:int}/availability")]

@@ -2,7 +2,7 @@
 set -euo pipefail
 usage() { echo "Użycie: $0 api|web|all" >&2; exit 2; }
 [[ $# -eq 1 ]] || usage; part=$1; case "$part" in api|web|all) ;; *) usage ;; esac
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 require_command() { command -v "$1" >/dev/null 2>&1 || { echo "Brak wymaganego narzędzia: $1" >&2; return 1; }; }
 require_dotnet() {
     require_command dotnet || return 1
@@ -28,6 +28,7 @@ require_node() {
     fi
 }
 check_api() { [[ -d "$root/api" ]] || { if [[ "$part" == all ]]; then echo 'Pomijam api (brak katalogu)'; return; else echo 'Brak katalogu api' >&2; return 1; fi; }; require_dotnet; dotnet build "$root/api/Rezerwo.sln" --nologo; dotnet test "$root/api/Rezerwo.sln" --no-restore --nologo; }
-check_web() { [[ -d "$root/web" ]] || { if [[ "$part" == all ]]; then echo 'Pomijam web (brak katalogu)'; return; else echo 'Brak katalogu web' >&2; return 1; fi; }; require_node; (cd "$root/web" && npm run check); }
+# Use the same calendar day for UTC defaults and local booking filters, as in CI.
+check_web() { [[ -d "$root/web" ]] || { if [[ "$part" == all ]]; then echo 'Pomijam web (brak katalogu)'; return; else echo 'Brak katalogu web' >&2; return 1; fi; }; require_node; (cd "$root/web" && TZ=Etc/UTC npm run check); }
 case "$part" in api) check_api ;; web) check_web ;; all) check_api; check_web ;; esac
 echo "Sprawdzenie zakończone: $part"

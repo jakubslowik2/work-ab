@@ -1,0 +1,7 @@
+{
+  "name": "rezerwo-app",
+  "private": true,
+  "devDependencies": {
+    "agent-browser": "0.45.1"
+  }
+}

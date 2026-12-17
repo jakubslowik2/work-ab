@@ -1,0 +1,240 @@
+diff --git a/repos/rezerwo-app/web/apps/admin/__tests__/admin.test.tsx b/repos/rezerwo-app/web/apps/admin/__tests__/admin.test.tsx
+index a9c51d8..0e85d50 100644
+--- a/repos/rezerwo-app/web/apps/admin/__tests__/admin.test.tsx
++++ b/repos/rezerwo-app/web/apps/admin/__tests__/admin.test.tsx
+@@ -1,5 +1,80 @@
+ import React from "react";
+-import { render, screen } from "@testing-library/react";
+-import { describe, expect, it } from "vitest";
++import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import type { Booking } from "@rezerwo/api-client";
+ import AdminPage from "../components/AdminPage";
+-describe("admin page", () => { it("shows the two manager screens", () => { render(<AdminPage />); expect(screen.getByRole("heading", { name: "Sale biura" })).toBeInTheDocument(); expect(screen.getByRole("heading", { name: "Rezerwacje biura" })).toBeInTheDocument(); }); });
++
++const mocks = vi.hoisted(() => ({ getRooms: vi.fn(), getBookings: vi.fn() }));
++vi.mock("@rezerwo/api-client", async (importOriginal) => {
++  const original = await importOriginal<typeof import("@rezerwo/api-client")>();
++  return { ...original, getRooms: mocks.getRooms, getBookings: mocks.getBookings };
++});
++import { sampleRooms } from "@rezerwo/api-client";
++
++const booking = (id: string, roomId: string, office: string, startsAt: string, endsAt: string, status: Booking["status"] = "confirmed"): Booking =>
++  ({ id, roomId, roomName: roomId, office, startsAt, endsAt, title: `T ${id}`, attendees: 2, status });
++
++function roomsTable() {
++  const section = screen.getByRole("heading", { name: "Sale biura" }).closest("section")!;
++  return within(within(section).getByRole("table"));
++}
++
++function lastCell(roomName: string) {
++  const row = roomsTable().getByRole("cell", { name: roomName }).closest("tr")!;
++  return within(row).getAllByRole("cell").at(-1)?.textContent;
++}
++
++describe("admin page", () => {
++  beforeEach(() => {
++    vi.useFakeTimers({ toFake: ["Date"] });
++    vi.setSystemTime(new Date("2026-12-16T10:00:00Z"));
++    mocks.getRooms.mockResolvedValue(sampleRooms);
++  });
++  afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
++
++  it("shows the two manager screens", () => {
++    mocks.getBookings.mockResolvedValue([]);
++    render(<AdminPage />);
++    expect(screen.getByRole("heading", { name: "Sale biura" })).toBeInTheDocument();
++    expect(screen.getByRole("heading", { name: "Rezerwacje biura" })).toBeInTheDocument();
++  });
++
++  it("adds the nearest booking column last", async () => {
++    mocks.getBookings.mockResolvedValue([]);
++    render(<AdminPage />);
++    const headers = (await within(screen.getByRole("heading", { name: "Sale biura" }).closest("section")!)
++      .findAllByRole("columnheader")).map((h) => h.textContent);
++    expect(headers).toEqual(["Sala", "Pojemność", "Stawka", "Wyposażenie", "Najbliższa rezerwacja"]);
++  });
++
++  it("shows nearest confirmed booking in office time and brak otherwise", async () => {
++    mocks.getBookings.mockResolvedValue([
++      booking("w-cancel", "wisla", "Warszawa", "2026-12-17T09:00:00Z", "2026-12-17T10:00:00Z", "cancelled"),
++      booking("w-late", "wisla", "Warszawa", "2026-12-18T11:00:00Z", "2026-12-18T12:00:00Z"),
++      booking("w-next", "wisla", "Warszawa", "2026-12-18T09:00:00Z", "2026-12-18T10:00:00Z"),
++      booking("w-past", "wisla", "Warszawa", "2026-12-16T08:00:00Z", "2026-12-16T10:00:00Z"),
++      booking("o-now", "odra", "Warszawa", "2026-12-16T09:30:00Z", "2026-12-16T10:30:00Z"),
++      booking("t-1", "tejo", "Lizbona", "2026-12-17T10:00:00Z", "2026-12-17T11:00:00Z"),
++    ]);
++    render(<AdminPage />);
++    await waitFor(() => expect(lastCell("Wisła")).toBe("18 gru, 10:00–11:00"));
++    expect(lastCell("Odra")).toBe("16 gru, 10:30–11:30");
++    expect(lastCell("Pilica")).toBe("brak");
++    vi.setSystemTime(new Date("2026-12-19T10:00:00Z"));
++    fireEvent.click(screen.getByRole("button", { name: "Lizbona" }));
++    expect(lastCell("Tejo")).toBe("17 gru, 10:00–11:00");
++    expect(lastCell("Douro")).toBe("brak");
++  });
++
++  it("does not crash on invalid dates or fetch errors", async () => {
++    mocks.getBookings.mockResolvedValue([booking("bad", "wisla", "Warszawa", "nope", "nope")]);
++    const { unmount } = render(<AdminPage />);
++    expect(await screen.findByText("T bad")).toBeInTheDocument();
++    expect(lastCell("Wisła")).toBe("brak");
++    unmount();
++    mocks.getRooms.mockRejectedValueOnce(new Error("x"));
++    render(<AdminPage />);
++    expect(await screen.findByRole("alert")).toHaveTextContent("Nie udało się pobrać danych biura.");
++    expect(screen.getByRole("heading", { name: "Sale biura" })).toBeInTheDocument();
++  });
++});
+diff --git a/repos/rezerwo-app/web/apps/admin/components/AdminPage.tsx b/repos/rezerwo-app/web/apps/admin/components/AdminPage.tsx
+index 9a26a13..97d0499 100644
+--- a/repos/rezerwo-app/web/apps/admin/components/AdminPage.tsx
++++ b/repos/rezerwo-app/web/apps/admin/components/AdminPage.tsx
+@@ -1,11 +1,24 @@
+ "use client";
+ 
+ import React, { useEffect, useMemo, useState } from "react";
+-import { getBookings, getRooms, type Booking, type Room } from "@rezerwo/api-client";
+-import { formatBookingRange } from "@rezerwo/date-utils";
++import { getBookings, getRooms, sampleOffices, type Booking, type Room } from "@rezerwo/api-client";
++import { findNextBooking, formatBookingRange, formatOfficeBookingRange } from "@rezerwo/date-utils";
+ import { AppHeader, Badge, Card, Stat, Table } from "@rezerwo/ui";
+ 
+ const offices = ["Warszawa", "Lizbona"];
++const officeTimeZones: Record<string, string> = Object.fromEntries(sampleOffices.map((item) => [item.name, item.timeZone]));
++
++function nextBookingLabel(bookings: Booking[], room: Room, now: number): string | null {
++  const next = findNextBooking(bookings, room.id, now);
++  const timeZone = officeTimeZones[room.office];
++  if (!next || !timeZone) return null;
++  return formatOfficeBookingRange(next.startsAt, next.endsAt, timeZone);
++}
++
++function bookingTimeLabel(booking: Booking): string {
++  if (Number.isNaN(Date.parse(booking.startsAt)) || Number.isNaN(Date.parse(booking.endsAt))) return "brak";
++  return formatBookingRange(booking.startsAt, booking.endsAt);
++}
+ 
+ function officeTone(office: string) { return office === "Lizbona" ? "lis" : "waw"; }
+ function formatMoney(minor: number) { return `${(minor / 100).toLocaleString("pl-PL")} zł`; }
+@@ -15,6 +28,7 @@ export default function AdminPage() {
+   const [bookings, setBookings] = useState<Booking[]>([]);
+   const [office, setOffice] = useState(offices[0]);
+   const [error, setError] = useState("");
++  const [now] = useState(() => Date.now());
+ 
+   useEffect(() => {
+     void Promise.all([getRooms(), getBookings()])
+@@ -43,12 +57,13 @@ export default function AdminPage() {
+       </div>
+       <div className="grid">
+         <Card title="Sale biura" subtitle={`${officeRooms.length} sal`}>
+-          <Table columns={["Sala", "Pojemność", "Stawka", "Wyposażenie"]} empty={officeRooms.length === 0 ? <p className="empty">Brak sal w tym biurze.</p> : undefined}>
++          <Table columns={["Sala", "Pojemność", "Stawka", "Wyposażenie", "Najbliższa rezerwacja"]} empty={officeRooms.length === 0 ? <p className="empty">Brak sal w tym biurze.</p> : undefined}>
+             {officeRooms.map((room) => <tr key={room.id}>
+               <td><span className="cell-room"><span className={`dot dot-${officeTone(room.office)}`} aria-hidden="true" />{room.name}</span></td>
+               <td>{room.capacity} os.</td>
+               <td>{formatMoney(room.hourlyRateMinor)}/h</td>
+               <td>{room.equipment?.length ? <span className="chips">{room.equipment.map((item) => <Badge key={item}>{item}</Badge>)}</span> : <span className="muted">brak</span>}</td>
++              <td>{nextBookingLabel(bookings, room, now) ?? <span className="muted">brak</span>}</td>
+             </tr>)}
+           </Table>
+         </Card>
+@@ -57,7 +72,7 @@ export default function AdminPage() {
+             {officeBookings.map((booking) => <tr key={booking.id}>
+               <td><strong className="cell-title">{booking.title}</strong><span className="muted cell-sub">{booking.attendees} os.</span></td>
+               <td>{booking.roomName}</td>
+-              <td><span className="cell-title">{new Date(booking.startsAt).toLocaleDateString("pl-PL", { day: "numeric", month: "short" })}</span><span className="muted cell-sub">{formatBookingRange(booking.startsAt, booking.endsAt)}</span></td>
++              <td><span className="cell-title">{new Date(booking.startsAt).toLocaleDateString("pl-PL", { day: "numeric", month: "short" })}</span><span className="muted cell-sub">{bookingTimeLabel(booking)}</span></td>
+               <td><Badge tone={booking.status === "confirmed" ? "success" : "neutral"}>{booking.status === "confirmed" ? "Potwierdzona" : "Anulowana"}</Badge></td>
+             </tr>)}
+           </Table>
+diff --git a/repos/rezerwo-app/web/apps/booking/__tests__/date-utils.test.ts b/repos/rezerwo-app/web/apps/booking/__tests__/date-utils.test.ts
+index 81eabef..cacd84b 100644
+--- a/repos/rezerwo-app/web/apps/booking/__tests__/date-utils.test.ts
++++ b/repos/rezerwo-app/web/apps/booking/__tests__/date-utils.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "vitest";
+-import { formatBookingRange, formatBookingTime, toOfficeDate } from "@rezerwo/date-utils";
++import { findNextBooking, formatOfficeBookingRange, formatBookingRange, formatBookingTime, toOfficeDate } from "@rezerwo/date-utils";
+ describe("booking date utilities", () => {
+   it("formats a booking time and range", () => {
+     expect(formatBookingTime("2026-01-15T13:00:00.000Z")).toMatch(/13:00|14:00/);
+@@ -7,3 +7,35 @@ describe("booking date utilities", () => {
+   });
+   it("converts a timestamp to the office calendar date", () => { expect(toOfficeDate("2026-01-15T23:30:00.000Z", "Europe/Warsaw")).toBe("2026-01-16"); });
+ });
++
++describe("office booking range", () => {
++  it("formats in the office time zone, handling DST", () => {
++    expect(formatOfficeBookingRange("2026-12-18T09:00:00Z", "2026-12-18T10:00:00Z", "Europe/Warsaw")).toBe("18 gru, 10:00–11:00");
++    expect(formatOfficeBookingRange("2026-12-18T09:00:00Z", "2026-12-18T10:00:00Z", "Europe/Lisbon")).toBe("18 gru, 09:00–10:00");
++    expect(formatOfficeBookingRange("2026-07-18T08:00:00Z", "2026-07-18T09:00:00Z", "Europe/Warsaw")).toBe("18 lip, 10:00–11:00");
++  });
++  it("takes the day from the start in the office time zone across midnight", () => {
++    expect(formatOfficeBookingRange("2026-12-18T22:30:00Z", "2026-12-18T23:30:00Z", "Europe/Warsaw")).toBe("18 gru, 23:30–00:30");
++  });
++});
++
++describe("findNextBooking", () => {
++  const now = Date.parse("2026-12-16T10:00:00Z");
++  const b = (id: string, startsAt: string, endsAt: string, extra: object = {}) => ({ id, roomId: "r1", status: "confirmed", startsAt, endsAt, ...extra });
++  it("returns undefined without bookings, ignoring other rooms and cancelled", () => {
++    expect(findNextBooking([], "r1", now)).toBeUndefined();
++    expect(findNextBooking([b("a", "2026-12-17T10:00:00Z", "2026-12-17T11:00:00Z", { roomId: "r2" }), b("c", "2026-12-17T10:00:00Z", "2026-12-17T11:00:00Z", { status: "cancelled" })], "r1", now)).toBeUndefined();
++  });
++  it("picks the earliest start from an unsorted list", () => {
++    const list = [b("late", "2026-12-19T10:00:00Z", "2026-12-19T11:00:00Z"), b("early", "2026-12-17T10:00:00Z", "2026-12-17T11:00:00Z")];
++    expect(findNextBooking(list, "r1", now)?.id).toBe("early");
++  });
++  it("keeps ongoing and starting-now bookings but skips ended ones", () => {
++    expect(findNextBooking([b("on", "2026-12-16T09:30:00Z", "2026-12-16T10:30:00Z")], "r1", now)?.id).toBe("on");
++    expect(findNextBooking([b("start", "2026-12-16T10:00:00Z", "2026-12-16T11:00:00Z")], "r1", now)?.id).toBe("start");
++    expect(findNextBooking([b("edge", "2026-12-16T09:00:00Z", "2026-12-16T10:00:00Z")], "r1", now)).toBeUndefined();
++  });
++  it("ignores invalid dates", () => {
++    expect(findNextBooking([b("bad", "nope", "nope")], "r1", now)).toBeUndefined();
++  });
++});
+diff --git a/repos/rezerwo-app/web/packages/date-utils/src/index.ts b/repos/rezerwo-app/web/packages/date-utils/src/index.ts
+index 53ac2ef..f5e39e1 100644
+--- a/repos/rezerwo-app/web/packages/date-utils/src/index.ts
++++ b/repos/rezerwo-app/web/packages/date-utils/src/index.ts
+@@ -9,6 +9,25 @@ export function formatBookingRange(startsAt: string, endsAt: string): string {
+   return `${formatBookingTime(startsAt)}–${formatBookingTime(endsAt)}`;
+ }
+ 
++export function formatOfficeBookingRange(startsAt: string, endsAt: string, timeZone: string): string {
++  const day = new Intl.DateTimeFormat("pl-PL", { timeZone, day: "numeric", month: "short" }).format(new Date(startsAt));
++  const time = new Intl.DateTimeFormat("pl-PL", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
++  return `${day}, ${time.format(new Date(startsAt))}–${time.format(new Date(endsAt))}`;
++}
++
++export function findNextBooking<T extends { roomId: string; status: string; startsAt: string; endsAt: string }>(bookings: T[], roomId: string, now: number): T | undefined {
++  let best: T | undefined;
++  let bestStart = Infinity;
++  for (const booking of bookings) {
++    if (booking.roomId !== roomId || booking.status !== "confirmed") continue;
++    const start = Date.parse(booking.startsAt);
++    const end = Date.parse(booking.endsAt);
++    if (Number.isNaN(start) || Number.isNaN(end) || end <= now) continue;
++    if (start < bestStart) { best = booking; bestStart = start; }
++  }
++  return best;
++}
++
+ export function toOfficeDate(value: string | Date, officeTimeZone: string): string {
+   return new Intl.DateTimeFormat("en-CA", { timeZone: officeTimeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value));
+ }
+diff --git a/repos/rezerwo-e2e/tests/admin-rooms.spec.ts b/repos/rezerwo-e2e/tests/admin-rooms.spec.ts
+index 5194fd1..b0e0817 100644
+--- a/repos/rezerwo-e2e/tests/admin-rooms.spec.ts
++++ b/repos/rezerwo-e2e/tests/admin-rooms.spec.ts
+@@ -13,6 +13,7 @@ test("pokazuje sale biura i przełącza miasta", async ({ page }) => {
+     "Pojemność",
+     "Stawka",
+     "Wyposażenie",
++    "Najbliższa rezerwacja",
+   ]);
+   await expect(roomsTable.getByRole("row")).toHaveCount(6);
+   for (const room of ["Wisła", "Odra", "Warta", "Narew", "Pilica"]) {

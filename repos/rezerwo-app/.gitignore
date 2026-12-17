@@ -9,8 +9,11 @@ bin/
 obj/
 node_modules/
 .next/
+/.agent-browser-shots/
+/pr-opis-REZ-*.md
 coverage/
 TestResults/
+StrykerOutput/
 *.user
 *.suo
 .DS_Store
